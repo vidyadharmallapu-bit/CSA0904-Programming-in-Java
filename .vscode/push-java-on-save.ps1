@@ -95,6 +95,7 @@ try {
     Write-Log 'Started watching Java files for changes.'
 
     $lastChange = $null
+    $nextRetry = (Get-Date).AddMinutes(1)
     while ($true) {
         $event = Wait-Event -Timeout 1
         if ($event) {
@@ -104,6 +105,11 @@ try {
         if ($lastChange -and ((Get-Date) - $lastChange).TotalSeconds -ge 2) {
             Sync-JavaChanges
             $lastChange = $null
+            $nextRetry = (Get-Date).AddMinutes(1)
+        }
+        elseif ((Get-Date) -ge $nextRetry) {
+            Sync-JavaChanges
+            $nextRetry = (Get-Date).AddMinutes(1)
         }
     }
 }
