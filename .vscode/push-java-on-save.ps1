@@ -4,6 +4,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$LabPath = Join-Path $RepositoryRoot 'LAB'
 $LogPath = Join-Path (Join-Path $RepositoryRoot '.git') 'auto-push.log'
 $MutexName = 'Local\CSA0904JavaAutoPush'
 
@@ -23,6 +24,44 @@ function Invoke-Git {
     return $exitCode
 }
 
+function Sync-JavaFilesToLab {
+    if (-not (Test-Path -LiteralPath $LabPath -PathType Container)) {
+        New-Item -ItemType Directory -Path $LabPath -Force | Out-Null
+    }
+
+    $copiedCount = 0
+    $javaFiles = Get-ChildItem -LiteralPath $RepositoryRoot -Filter '*.java' -File -Recurse -Force
+    foreach ($javaFile in $javaFiles) {
+        $relativePath = $javaFile.FullName.Substring($RepositoryRoot.Length).TrimStart('\')
+        $pathSegments = $relativePath -split '[\\/]'
+        if ($pathSegments[0] -ieq 'LAB' -or $pathSegments -contains '.git') {
+            continue
+        }
+
+        $destination = Join-Path $LabPath $relativePath
+        $destinationDirectory = Split-Path -Parent $destination
+        if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
+            New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
+        }
+
+        $needsCopy = $true
+        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+            $existingFile = Get-Item -LiteralPath $destination
+            $needsCopy = $javaFile.Length -ne $existingFile.Length -or
+                $javaFile.LastWriteTimeUtc -ne $existingFile.LastWriteTimeUtc
+        }
+
+        if ($needsCopy) {
+            Copy-Item -LiteralPath $javaFile.FullName -Destination $destination -Force
+            $copiedCount++
+        }
+    }
+
+    if ($copiedCount -gt 0) {
+        Write-Log ('Copied {0} Java file(s) into LAB.' -f $copiedCount)
+    }
+}
+
 function Sync-JavaChanges {
     $mutex = New-Object System.Threading.Mutex($false, $MutexName)
     if (-not $mutex.WaitOne([TimeSpan]::FromSeconds(30))) {
@@ -31,6 +70,8 @@ function Sync-JavaChanges {
     }
 
     try {
+        Sync-JavaFilesToLab
+
         if ((Invoke-Git @('add', '--all', '--', '*.java')) -ne 0) {
             Write-Log 'ERROR: Could not stage Java source changes.'
             return
